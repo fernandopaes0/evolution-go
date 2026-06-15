@@ -29,6 +29,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/net/html"
 	"google.golang.org/protobuf/proto"
 )
@@ -1031,7 +1032,7 @@ func (s *sendService) sendMediaFileWithRetry(data *MediaStruct, fileData []byte,
 			// Generate a JPEG preview thumbnail for better client UX (iOS in
 			// particular). On failure jpegThumb is nil and the message is sent
 			// without a preview rather than failing the request.
-			jpegThumb := makeJPEGThumbnail(fileData, 72)
+			jpegThumb := makeJPEGThumbnail(fileData, 512, 80)
 			if isNewsletter {
 				// Newsletter: SEM MediaKey e FileEncSHA256
 				media = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
@@ -1330,7 +1331,7 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 			// Generate a JPEG preview thumbnail for better client UX (iOS in
 			// particular). On failure jpegThumb is nil and the message is sent
 			// without a preview rather than failing the request.
-			jpegThumb := makeJPEGThumbnail(fileData, 72)
+			jpegThumb := makeJPEGThumbnail(fileData, 512, 80)
 			if isNewsletter {
 				// Newsletter: sem criptografia (sem MediaKey e FileEncSHA256)
 				media = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
@@ -1905,51 +1906,29 @@ func stringPointer(s string) *string {
 	return &s
 }
 
-// makeJPEGThumbnail decodes raw image bytes and produces a small JPEG
-// thumbnail suitable for the JPEGThumbnail field of WhatsApp media messages.
-// The thumbnail keeps the original aspect ratio and is capped at maxWidth
-// pixels wide. It returns nil if the image cannot be decoded so callers can
-// fall back to sending the message without a preview thumbnail.
-func makeJPEGThumbnail(fileData []byte, maxWidth int) []byte {
-	if maxWidth < 1 {
-		maxWidth = 72
-	}
-
+// makeJPEGThumbnail: thumbnail JPEG nítido (largura máx maxW).
+// CatmullRom no lugar de nearest-neighbor; não amplia imagens menores que o alvo. nil em falha de decode.
+func makeJPEGThumbnail(fileData []byte, maxW, quality int) []byte {
 	img, _, err := image.Decode(bytes.NewReader(fileData))
 	if err != nil {
 		return nil
 	}
-
-	bounds := img.Bounds()
-	srcWidth := bounds.Dx()
-	srcHeight := bounds.Dy()
-	if srcWidth < 1 || srcHeight < 1 {
+	src := img.Bounds()
+	w := maxW
+	if src.Dx() < w {
+		w = src.Dx()
+	}
+	h := src.Dy() * w / src.Dx()
+	if h < 1 {
+		h = 1
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, src, xdraw.Over, nil)
+	var buf bytes.Buffer
+	if jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}) != nil {
 		return nil
 	}
-
-	thumbWidth := maxWidth
-	if srcWidth < thumbWidth {
-		thumbWidth = srcWidth
-	}
-	thumbHeight := int(float64(srcHeight) * float64(thumbWidth) / float64(srcWidth))
-	if thumbHeight < 1 {
-		thumbHeight = 1
-	}
-
-	thumbImg := image.NewRGBA(image.Rect(0, 0, thumbWidth, thumbHeight))
-	for y := 0; y < thumbHeight; y++ {
-		for x := 0; x < thumbWidth; x++ {
-			srcX := x * srcWidth / thumbWidth
-			srcY := y * srcHeight / thumbHeight
-			thumbImg.Set(x, y, img.At(srcX+bounds.Min.X, srcY+bounds.Min.Y))
-		}
-	}
-
-	var thumbBuf bytes.Buffer
-	if err := jpeg.Encode(&thumbBuf, thumbImg, &jpeg.Options{Quality: 50}); err != nil {
-		return nil
-	}
-	return thumbBuf.Bytes()
+	return buf.Bytes()
 }
 
 // makePDFThumbnail rasterizes the first page of a PDF into a JPEG thumbnail
@@ -1988,7 +1967,7 @@ func makePDFThumbnail(fileData []byte, maxWidth int) []byte {
 	}
 
 	// Re-encode the rendered PNG as a JPEG thumbnail for consistency with images.
-	return makeJPEGThumbnail(out.Bytes(), maxWidth)
+	return makeJPEGThumbnail(out.Bytes(), maxWidth, 80)
 }
 
 func sectionsToString(data *ListStruct) (string, error) {
@@ -2631,7 +2610,7 @@ func (s *sendService) SendCarousel(data *CarouselStruct, instance *instance_mode
 						uploaded, err := client.Upload(context.Background(), fileData, whatsmeow.MediaImage)
 						if err == nil {
 							// Generate JPEG thumbnail for iOS compatibility
-							jpegThumb := makeJPEGThumbnail(fileData, 72)
+							jpegThumb := makeJPEGThumbnail(fileData, 512, 80)
 
 							header.HasMediaAttachment = proto.Bool(true)
 							header.Media = &waE2E.InteractiveMessage_Header_ImageMessage{

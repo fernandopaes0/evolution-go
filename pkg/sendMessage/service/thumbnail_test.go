@@ -29,7 +29,7 @@ func encodePNG(t *testing.T, w, h int) []byte {
 func TestMakeJPEGThumbnail_ResizesLandscape(t *testing.T) {
 	src := encodePNG(t, 800, 400)
 
-	thumb := makeJPEGThumbnail(src, 72)
+	thumb := makeJPEGThumbnail(src, 72, 50)
 	if thumb == nil {
 		t.Fatal("expected a thumbnail, got nil")
 	}
@@ -53,7 +53,7 @@ func TestMakeJPEGThumbnail_ResizesLandscape(t *testing.T) {
 func TestMakeJPEGThumbnail_DoesNotUpscaleSmallImages(t *testing.T) {
 	src := encodePNG(t, 40, 40)
 
-	thumb := makeJPEGThumbnail(src, 72)
+	thumb := makeJPEGThumbnail(src, 72, 80)
 	if thumb == nil {
 		t.Fatal("expected a thumbnail, got nil")
 	}
@@ -68,27 +68,30 @@ func TestMakeJPEGThumbnail_DoesNotUpscaleSmallImages(t *testing.T) {
 }
 
 func TestMakeJPEGThumbnail_InvalidInputReturnsNil(t *testing.T) {
-	if thumb := makeJPEGThumbnail([]byte("not an image"), 72); thumb != nil {
+	if thumb := makeJPEGThumbnail([]byte("not an image"), 72, 50); thumb != nil {
 		t.Fatalf("expected nil for non-image input, got %d bytes", len(thumb))
 	}
-	if thumb := makeJPEGThumbnail(nil, 72); thumb != nil {
+	if thumb := makeJPEGThumbnail(nil, 72, 50); thumb != nil {
 		t.Fatalf("expected nil for nil input, got %d bytes", len(thumb))
 	}
 }
 
-func TestMakeJPEGThumbnail_DefaultsInvalidMaxWidth(t *testing.T) {
+func TestMakeJPEGThumbnail_ResizesToRequestedWidth(t *testing.T) {
 	src := encodePNG(t, 800, 800)
 
-	thumb := makeJPEGThumbnail(src, 0)
+	thumb := makeJPEGThumbnail(src, 512, 80)
 	if thumb == nil {
-		t.Fatal("expected a thumbnail with defaulted maxWidth, got nil")
+		t.Fatal("expected a thumbnail, got nil")
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(thumb))
 	if err != nil {
 		t.Fatalf("thumbnail is not a decodable image: %v", err)
 	}
-	if cfg.Width != 72 {
-		t.Fatalf("expected defaulted width 72, got %d", cfg.Width)
+	if cfg.Width != 512 {
+		t.Fatalf("expected width 512, got %d", cfg.Width)
+	}
+	if cfg.Height != 512 {
+		t.Fatalf("expected height 512 to preserve aspect ratio, got %d", cfg.Height)
 	}
 }
 
